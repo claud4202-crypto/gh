@@ -16,6 +16,7 @@ import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -44,10 +45,15 @@ public class MainActivity extends Activity {
 
     private static final String START_URL = "file:///android_asset/web/index.html";
     private static final int REQ_LEGACY_STORAGE = 4711;
+    private static final int REQ_FILE_CHOOSER  = 4712;
     /** Folder inside public Documents that survives uninstall. */
     private static final String PROFILES_SUBDIR = "HEXON";
 
     private WebView webView;
+    /** Pending callback for a WebView <input type="file"> picker.
+     *  We hold it across the Intent round-trip; only one chooser is
+     *  ever open at a time so a single field is enough. */
+    private ValueCallback<Uri[]> filePathCallback;
 
     @SuppressLint({"SetJavaScriptEnabled", "ObsoleteSdkInt"})
     @Override
@@ -275,6 +281,47 @@ public class MainActivity extends Activity {
                         + " (line " + cm.lineNumber() + ")");
                 return true;
             }
+
+            /**
+             * Handle <input type="file"> from the web layer. Without
+             * this override the chooser silently does nothing in
+             * stock WebView, which is why "Choose image" used to
+             * appear dead inside the APK.
+             *
+             * We honour the accept= filter (image, audio, ...) and
+             * default to any MIME so the same path works for
+             * unrelated inputs the game might add later.
+             */
+            @Override
+            public boolean onShowFileChooser(WebView wv,
+                                             ValueCallback<Uri[]> cb,
+                                             FileChooserParams params) {
+                if (filePathCallback != null) {
+                    // A previous request is still in flight — drop it.
+                    filePathCallback.onReceiveValue(null);
+                }
+                filePathCallback = cb;
+
+                String mime = "*/*";
+                try {
+                    String[] types = params != null ? params.getAcceptTypes() : null;
+                    if (types != null && types.length > 0 && types[0] != null && !types[0].isEmpty()) {
+                        mime = types[0];
+                    }
+                } catch (Throwable ignored) { /* keep default */ }
+
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType(mime);
+                Intent chooser = Intent.createChooser(pick, "Select");
+                try {
+                    startActivityForResult(chooser, REQ_FILE_CHOOSER);
+                } catch (Throwable t) {
+                    filePathCallback = null;
+                    return false;
+                }
+                return true;
+            }
         });
 
         webView.setWebViewClient(new WebViewClient() {
@@ -307,6 +354,36 @@ public class MainActivity extends Activity {
                 return false;
             }
         });
+    }
+
+    /**
+     * Receive the file chooser result and forward it to the pending
+     * WebView callback. Called after {@code onShowFileChooser} above
+     * dispatches an {@code ACTION_GET_CONTENT} Intent.
+     */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FILE_CHOOSER) {
+            Uri[] result = null;
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                Uri uri = data.getData();
+                if (uri != null) {
+                    result = new Uri[]{ uri };
+                } else if (data.getClipData() != null) {
+                    int n = data.getClipData().getItemCount();
+                    result = new Uri[n];
+                    for (int i = 0; i < n; i++) {
+                        result[i] = data.getClipData().getItemAt(i).getUri();
+                    }
+                }
+            }
+            if (filePathCallback != null) {
+                filePathCallback.onReceiveValue(result);
+                filePathCallback = null;
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override

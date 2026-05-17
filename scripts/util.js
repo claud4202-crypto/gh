@@ -160,6 +160,21 @@ const sfx = {
 };
 function vibrate(p){ if(state.settings.vibration && navigator.vibrate) navigator.vibrate(p); }
 
+/* ---------- HTML escape ----------
+   Strict entity escape for any user-controlled string we have to
+   concatenate into innerHTML. Use it on every field that comes
+   from the network (leaderboard, tournaments, marketplace) or
+   from saves that might have been hand-edited. */
+function escapeHtml(s){
+  if (s == null) return "";
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 /* ---------- Toast ---------- */
 function toast(msg, kind){
   const stack = $("#toast-stack");

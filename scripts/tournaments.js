@@ -22,7 +22,7 @@
 /* Shared JSONBlob bin for tournaments. Created separately from the
    leaderboard bin so the two payloads stay small and independent.
    Same anonymous GET/PUT contract as leaderboard.js. */
-const TOURNEY_BLOB_ID    = "019e3032-3649-7bb6-8acb-de8e5696e8c3";
+const TOURNEY_BLOB_ID    = "019e3720-9940-73d5-8b2d-25c56fc9027c";
 const TOURNEY_BLOB_URL   = "https://jsonblob.com/api/jsonBlob/" + TOURNEY_BLOB_ID;
 const TOURNEY_REFRESH_MS = 30_000;
 const TOURNEY_TIMEOUT_MS = 8_000;
@@ -43,6 +43,8 @@ function _tourneyFetchJSON(url, init){
   const tm = setTimeout(() => ctrl.abort(), TOURNEY_TIMEOUT_MS);
   return fetch(url, Object.assign({ signal: ctrl.signal, cache: "no-store" }, init || {}))
     .then(res => {
+      /* 404 = empty bin (never had a payload). Don't treat as offline. */
+      if (res.status === 404) return { __empty: true };
       if (!res.ok) throw new Error("HTTP " + res.status);
       return res.json();
     })
@@ -364,50 +366,56 @@ function renderTournaments(){
           .replace("{h}", Math.floor(endsLeft / 3600000))
           .replace("{m}", Math.floor((endsLeft % 3600000) / 60000)));
 
+    /* All string fields here come from a public JSONBlob bin that
+       any client can PUT to, so every one is escaped before
+       concatenation. The `id` field is also user-controlled but
+       it's only emitted into data-* attributes — those still need
+       quote-escaping so escapeHtml is the right tool. */
+    const esc = (typeof escapeHtml === "function") ? escapeHtml : (s => String(s == null ? "" : s));
     let html = '';
     if (trn.banner){
-      html += '<div class="tourney-banner">' + trn.banner + '</div>';
+      html += '<div class="tourney-banner">' + esc(trn.banner) + '</div>';
     }
     html += '<div class="tourney-card-head">';
-    html += '  <h3 class="tourney-title">' + (trn.title || "Tournament") + '</h3>';
-    html += '  <span class="tourney-pill status-' + trn.status + '">' + (t("trn.status." + trn.status) || trn.status) + '</span>';
+    html += '  <h3 class="tourney-title">' + esc(trn.title || "Tournament") + '</h3>';
+    html += '  <span class="tourney-pill status-' + esc(trn.status) + '">' + esc(t("trn.status." + trn.status) || trn.status) + '</span>';
     html += '</div>';
     if (trn.desc){
-      html += '<p class="tourney-desc">' + trn.desc + '</p>';
+      html += '<p class="tourney-desc">' + esc(trn.desc) + '</p>';
     }
     html += '<div class="tourney-meta">';
-    html += '  <div class="tm"><b>' + (t("trn.prize") || "Приз") + '</b><span class="mono">' + fmt(trn.prize) + ' HEX</span></div>';
-    html += '  <div class="tm"><b>' + (t("trn.fee")   || "Вхід") + '</b><span class="mono">' + (trn.fee > 0 ? (fmt(trn.fee) + " HEX") : (t("trn.free") || "free")) + '</span></div>';
-    html += '  <div class="tm"><b>' + (t("trn.players") || "Гравців") + '</b><span class="mono">' + trn.participants.length + (trn.maxPlayers > 0 ? "/" + trn.maxPlayers : "") + '</span></div>';
-    html += '  <div class="tm"><b>' + (t("trn.deadline") || "Час") + '</b><span>' + endsLabel + '</span></div>';
+    html += '  <div class="tm"><b>' + esc(t("trn.prize") || "Приз") + '</b><span class="mono">' + esc(fmt(trn.prize)) + ' HEX</span></div>';
+    html += '  <div class="tm"><b>' + esc(t("trn.fee")   || "Вхід") + '</b><span class="mono">' + esc(trn.fee > 0 ? (fmt(trn.fee) + " HEX") : (t("trn.free") || "free")) + '</span></div>';
+    html += '  <div class="tm"><b>' + esc(t("trn.players") || "Гравців") + '</b><span class="mono">' + trn.participants.length + (trn.maxPlayers > 0 ? "/" + trn.maxPlayers : "") + '</span></div>';
+    html += '  <div class="tm"><b>' + esc(t("trn.deadline") || "Час") + '</b><span>' + esc(endsLabel) + '</span></div>';
     html += '</div>';
 
     if (top.length){
       html += '<div class="tourney-top">';
-      html += '  <h4>' + (t("trn.top") || "Топ учасники") + '</h4>';
+      html += '  <h4>' + esc(t("trn.top") || "Топ учасники") + '</h4>';
       html += '  <ol class="tourney-top-list">';
       top.forEach((p, i) => {
         const me = p.id === state.profile.id;
-        html += '<li' + (me ? ' class="me"' : '') + '><b>#' + (i+1) + '</b><span>' + (p.name || "—") + '</span><span class="mono">' + (p.score|0).toLocaleString() + '</span></li>';
+        html += '<li' + (me ? ' class="me"' : '') + '><b>#' + (i+1) + '</b><span>' + esc(p.name || "—") + '</span><span class="mono">' + (p.score|0).toLocaleString() + '</span></li>';
       });
       html += '  </ol>';
       html += '</div>';
     }
     if (myEntry && myRank > 3){
-      html += '<div class="tourney-myrank">' + (t("trn.yourRank") || "Ваше місце") + ': <b>#' + myRank + '</b> · ' + (myEntry.score|0).toLocaleString() + '</div>';
+      html += '<div class="tourney-myrank">' + esc(t("trn.yourRank") || "Ваше місце") + ': <b>#' + myRank + '</b> · ' + (myEntry.score|0).toLocaleString() + '</div>';
     }
 
     html += '<div class="tourney-actions">';
     if (trn.status === "closed"){
-      html += '<button class="btn" disabled>' + (t("trn.ended") || "Завершено") + '</button>';
+      html += '<button class="btn" disabled>' + esc(t("trn.ended") || "Завершено") + '</button>';
     } else if (joined){
-      html += '<span class="tourney-joined">' + (t("trn.youIn") || "Ви берете участь") + '</span>';
+      html += '<span class="tourney-joined">' + esc(t("trn.youIn") || "Ви берете участь") + '</span>';
     } else {
-      html += '<button class="btn btn-primary" data-trn-join="' + trn.id + '">' + (t("trn.join") || "Долучитися") + '</button>';
+      html += '<button class="btn btn-primary" data-trn-join="' + esc(trn.id) + '">' + esc(t("trn.join") || "Долучитися") + '</button>';
     }
     if (admin){
-      html += '<button class="btn btn-ghost" data-trn-edit="' + trn.id + '">' + (t("trn.edit") || "Редагувати") + '</button>';
-      html += '<button class="btn btn-ghost danger" data-trn-del="' + trn.id + '">' + (t("trn.delete") || "Видалити") + '</button>';
+      html += '<button class="btn btn-ghost" data-trn-edit="' + esc(trn.id) + '">' + esc(t("trn.edit") || "Редагувати") + '</button>';
+      html += '<button class="btn btn-ghost danger" data-trn-del="' + esc(trn.id) + '">' + esc(t("trn.delete") || "Видалити") + '</button>';
     }
     html += '</div>';
 
@@ -460,23 +468,27 @@ function openTournamentModal(id){
     return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())+"T"+pad(d.getHours())+":"+pad(d.getMinutes());
   };
 
+  /* Same XSS treatment as renderTournaments — the edited values may
+     have arrived from the public JSONBlob, so escape everything that
+     touches innerHTML (titles, banners, descriptions). */
+  const esc = (typeof escapeHtml === "function") ? escapeHtml : (s => String(s == null ? "" : s));
   back.innerHTML =
     '<div class="modal glass tourney-modal" role="dialog" aria-modal="true">'+
-    '  <h2>' + (editing ? (t("trn.modal.editTitle") || "Edit tournament") : (t("trn.modal.newTitle") || "New tournament")) + '</h2>'+
+    '  <h2>' + esc(editing ? (t("trn.modal.editTitle") || "Edit tournament") : (t("trn.modal.newTitle") || "New tournament")) + '</h2>'+
     '  <div class="tourney-form">'+
-    '    <label>' + (t("trn.f.title") || "Title") + '<input id="trn-title" maxlength="60" value="' + String(v.title).replace(/"/g,"&quot;") + '"></label>'+
-    '    <label>' + (t("trn.f.banner") || "Banner") + '<input id="trn-banner" maxlength="80" placeholder="Hot · Limited · Pro only" value="' + String(v.banner).replace(/"/g,"&quot;") + '"></label>'+
-    '    <label class="span2">' + (t("trn.f.desc") || "Description") + '<textarea id="trn-desc" maxlength="280" rows="3">' + String(v.desc).replace(/</g,"&lt;") + '</textarea></label>'+
-    '    <label>' + (t("trn.f.prize") || "Prize (HEX)") + '<input id="trn-prize" type="number" min="0" value="' + (v.prize|0) + '"></label>'+
-    '    <label>' + (t("trn.f.fee")   || "Entry fee (HEX)") + '<input id="trn-fee" type="number" min="0" value="' + (v.fee|0) + '"></label>'+
-    '    <label>' + (t("trn.f.minScore")   || "Min score") + '<input id="trn-minscore" type="number" min="0" value="' + (v.minScore|0) + '"></label>'+
-    '    <label>' + (t("trn.f.maxPlayers") || "Max players (0 = ∞)") + '<input id="trn-max" type="number" min="0" value="' + (v.maxPlayers|0) + '"></label>'+
-    '    <label>' + (t("trn.f.startsAt") || "Starts") + '<input id="trn-starts" type="datetime-local" value="' + toLocal(v.startsAt) + '"></label>'+
-    '    <label>' + (t("trn.f.endsAt")   || "Ends")   + '<input id="trn-ends"   type="datetime-local" value="' + toLocal(v.endsAt)   + '"></label>'+
+    '    <label>' + esc(t("trn.f.title") || "Title") + '<input id="trn-title" maxlength="60" value="' + esc(v.title) + '"></label>'+
+    '    <label>' + esc(t("trn.f.banner") || "Banner") + '<input id="trn-banner" maxlength="80" placeholder="Hot · Limited · Pro only" value="' + esc(v.banner) + '"></label>'+
+    '    <label class="span2">' + esc(t("trn.f.desc") || "Description") + '<textarea id="trn-desc" maxlength="280" rows="3">' + esc(v.desc) + '</textarea></label>'+
+    '    <label>' + esc(t("trn.f.prize") || "Prize (HEX)") + '<input id="trn-prize" type="number" min="0" value="' + (v.prize|0) + '"></label>'+
+    '    <label>' + esc(t("trn.f.fee")   || "Entry fee (HEX)") + '<input id="trn-fee" type="number" min="0" value="' + (v.fee|0) + '"></label>'+
+    '    <label>' + esc(t("trn.f.minScore")   || "Min score") + '<input id="trn-minscore" type="number" min="0" value="' + (v.minScore|0) + '"></label>'+
+    '    <label>' + esc(t("trn.f.maxPlayers") || "Max players (0 = ∞)") + '<input id="trn-max" type="number" min="0" value="' + (v.maxPlayers|0) + '"></label>'+
+    '    <label>' + esc(t("trn.f.startsAt") || "Starts") + '<input id="trn-starts" type="datetime-local" value="' + toLocal(v.startsAt) + '"></label>'+
+    '    <label>' + esc(t("trn.f.endsAt")   || "Ends")   + '<input id="trn-ends"   type="datetime-local" value="' + toLocal(v.endsAt)   + '"></label>'+
     '  </div>'+
     '  <div class="modal-actions">'+
-    '    <button class="btn btn-primary" id="trn-save">' + (t("trn.modal.save") || "Save") + '</button>'+
-    '    <button class="btn" id="trn-cancel">' + (t("shop.confirm.no") || "Cancel") + '</button>'+
+    '    <button class="btn btn-primary" id="trn-save">' + esc(t("trn.modal.save") || "Save") + '</button>'+
+    '    <button class="btn" id="trn-cancel">' + esc(t("shop.confirm.no") || "Cancel") + '</button>'+
     '  </div>'+
     '</div>';
   document.body.appendChild(back);

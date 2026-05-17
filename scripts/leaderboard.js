@@ -18,7 +18,7 @@
    Created with `POST https://jsonblob.com/api/jsonBlob` returning
    { version, updatedAt, entries: [] }.  The bin allows anonymous
    GET / PUT so no API key is required from the client. */
-const LB_BLOB_ID    = "019e3032-3649-7bb6-8acb-de8e5696e8c2";
+const LB_BLOB_ID    = "019e3720-95bb-7271-8a39-00d17ccda7ea";
 const LB_BLOB_URL   = "https://jsonblob.com/api/jsonBlob/" + LB_BLOB_ID;
 const LB_REFRESH_MS = 60_000;   // poll cadence (the user asked for 1m)
 const LB_TIMEOUT_MS = 8_000;    // give up on a slow request
@@ -33,6 +33,10 @@ async function _lbFetchJSON(url, init){
   const tm = setTimeout(() => ctrl.abort(), LB_TIMEOUT_MS);
   try {
     const res = await fetch(url, Object.assign({ signal: ctrl.signal, cache: "no-store" }, init || {}));
+    /* JSONBlob returns 404 for an empty/deleted bin — treat that as
+       a valid "no data yet" state instead of an offline error so
+       the UI doesn't gaslight the player about their connection. */
+    if (res.status === 404) return { __empty: true };
     if (!res.ok) throw new Error("HTTP " + res.status);
     return await res.json();
   } finally {
@@ -84,9 +88,12 @@ function _lbExtractMeta(data){
 function _myPublishedStats(){
   const grants = (state && state.adminGrants) || { levelOverride:0, bestOverride:0 };
   const natural = state.stats || { best:0, xp:0 };
-  const li = (typeof levelInfo === "function") ? levelInfo(natural.xp || 0) : { level: 1 };
+  /* levelInfo() returns { lvl, xpIn, xpFor } — see scripts/state.js.
+     Use the canonical `lvl` field; fall back to 1 only when the
+     helper is absent (loading-order paranoia). */
+  const li = (typeof levelInfo === "function") ? levelInfo(natural.xp || 0) : { lvl: 1 };
   const score = Math.max(natural.best || 0, grants.bestOverride  || 0);
-  const level = Math.max(li.level || 1,     grants.levelOverride || 0);
+  const level = Math.max(li.lvl   || 1,     grants.levelOverride || 0);
   return { score, level, xp: natural.xp || 0 };
 }
 

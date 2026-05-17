@@ -157,10 +157,15 @@ function deleteCustomSkin(id){
   saveState();
 }
 
+/* Time remaining until the player can list a new custom skin on the
+   market. NOTE: `Date.now()` returns ~1.7×10^12 which overflows a
+   32-bit int, so do NOT use bitwise `|0` to coerce — that mangles
+   the timestamp and lets every player bypass the cooldown. Use the
+   `|| 0` fallback only to default a missing field to 0. */
 function listingsCooldownLeftMs(){
   ensureCustomInv();
   if ((typeof isAdminUser === "function") && isAdminUser()) return 0;
-  const last = state.customSkins.lastListedAt | 0;
+  const last = state.customSkins.lastListedAt || 0;
   const now = Date.now();
   const left = (last + CUSTOM_LISTING_COOLDOWN_MS) - now;
   return Math.max(0, left);
