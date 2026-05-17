@@ -296,7 +296,14 @@ function renderCustomEditor(){
   html += '  <div class="custom-editor-actions">';
   html += '    <button class="btn btn-primary" id="custom-save">'+ (t("custom.editor.save") || "Save to my skins") +'</button>';
   html += '    <button class="btn" id="custom-reset">'+ (t("custom.editor.reset") || "Reset") +'</button>';
+  /* Gallery import: lets the player pick a photo and we sample 6
+     swatches from it. The actual <input type=file> is hidden and
+     triggered from the button so we keep the visual rhythm of the
+     editor footer. */
+  html += '    <button class="btn btn-ghost" id="custom-upload-btn"><svg class="ic-svg"><use href="#i-camera"/></svg> <span>'+ (t("custom.upload.btn") || "Choose image") +'</span></button>';
+  html += '    <input type="file" id="custom-upload-input" accept="image/*" style="display:none">';
   html += '  </div>';
+  html += '  <div class="custom-upload-hint">'+ (t("custom.upload.hint") || "Pick an image — we extract 6 textures from it.") +'</div>';
   html += '</div>';
 
   /* My customs list */
@@ -380,6 +387,68 @@ function customWireEditor(panel, draft){
     });
   });
 
+  /* Gallery import — read an image, draw it on a tiny offscreen
+     canvas and sample 6 evenly spaced columns for the palette.
+     Keeping the canvas small (60×60) means the colour buckets are
+     dominated by the image's big regions, which is exactly what
+     we want for a piece palette. */
+  const uploadBtn   = panel.querySelector("#custom-upload-btn");
+  const uploadInput = panel.querySelector("#custom-upload-input");
+  if (uploadBtn && uploadInput){
+    uploadBtn.addEventListener("click", () => uploadInput.click());
+    uploadInput.addEventListener("change", () => {
+      const file = uploadInput.files && uploadInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const W = 60, H = 60;
+            const cvs = document.createElement("canvas");
+            cvs.width = W; cvs.height = H;
+            const ctx = cvs.getContext("2d");
+            ctx.drawImage(img, 0, 0, W, H);
+            const data = ctx.getImageData(0, 0, W, H).data;
+            const slots = CUSTOM_SKIN_TEXTURES;
+            const samples = new Array(slots).fill(null).map(() => ({ r:0, g:0, b:0, n:0 }));
+            for (let y = 0; y < H; y++){
+              for (let x = 0; x < W; x++){
+                const idx = (y * W + x) * 4;
+                const slot = Math.min(slots - 1, Math.floor(x / (W / slots)));
+                samples[slot].r += data[idx];
+                samples[slot].g += data[idx+1];
+                samples[slot].b += data[idx+2];
+                samples[slot].n += 1;
+              }
+            }
+            const hex = c => {
+              const h = Math.max(0, Math.min(255, c | 0)).toString(16);
+              return h.length === 1 ? "0" + h : h;
+            };
+            samples.forEach((s, i) => {
+              const r = (s.r / Math.max(1, s.n)) | 0;
+              const g = (s.g / Math.max(1, s.n)) | 0;
+              const b = (s.b / Math.max(1, s.n)) | 0;
+              draft.palette[i] = "#" + hex(r) + hex(g) + hex(b);
+            });
+            draft.accent = draft.palette[0];
+            renderCustomEditor();
+            toast(t("custom.upload.ok") || "Texture imported from image", "success");
+          } catch {
+            toast(t("custom.upload.fail") || "Could not read this image", "error");
+          }
+        };
+        img.onerror = () => toast(t("custom.upload.fail") || "Could not read this image", "error");
+        img.src = String(reader.result || "");
+      };
+      reader.onerror = () => toast(t("custom.upload.fail") || "Could not read this image", "error");
+      reader.readAsDataURL(file);
+      /* Reset so picking the same file again still triggers change. */
+      uploadInput.value = "";
+    });
+  }
+
   panel.querySelector("#custom-save").addEventListener("click", () => {
     const rec = saveCustomSkin(draft);
     if (rec){
@@ -437,11 +506,34 @@ function renderMarketplace(){
   const admin = (typeof isAdminUser === "function") && isAdminUser();
   const cooldown = listingsCooldownLeftMs();
   const fmt = (typeof formatCoins === "function") ? formatCoins : String;
+  /* The marketplace surfaces other players' creations — that
+     requires the device to be online. We use the standard
+     navigator.onLine signal (which the browser updates on the
+     connectivity change events) and surface a friendly offline
+     state instead of pretending the local cache is the world. */
+  const online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
 
   let html = '';
   html += '<div class="shop-pane-hint">'+ (t("market.hint") || "Buy custom textures from other players for HEX.") +'</div>';
 
+  /* Offline takeover — we still show the cached listings beneath,
+     but a prominent panel asks the player to reconnect. The retry
+     button just re-renders, which re-reads navigator.onLine. */
+  if (!online){
+    html += '<div class="market-offline glass">';
+    html += '  <div class="market-offline-icon"><svg class="ic-svg lg"><use href="#i-wifi-off"/></svg></div>';
+    html += '  <div class="market-offline-body">';
+    html += '    <div class="market-offline-title">'+ (t("market.offline.title") || "No internet connection") +'</div>';
+    html += '    <div class="market-offline-sub">'+ (t("market.offline.sub") || "Marketplace listings need an active connection.") +'</div>';
+    html += '  </div>';
+    html += '  <button class="btn btn-primary" id="market-offline-retry">'+ (t("market.offline.retry") || "Retry") +'</button>';
+    html += '</div>';
+  }
+
   html += '<div class="market-status glass">';
+  if (online){
+    html += '<div class="market-status-line market-online-note">'+ (t("market.online.note") || "Live · syncing in real time") +'</div>';
+  }
   if (admin){
     html += '<div class="market-status-line">'+ (t("market.admin.note") || "Admin · unlimited listings") +'</div>';
   } else if (cooldown > 0){
@@ -493,6 +585,22 @@ function renderMarketplace(){
     unlistCustomSkin(id);
     renderMarketplace();
   }));
+  const retry = panel.querySelector("#market-offline-retry");
+  if (retry){
+    retry.addEventListener("click", () => renderMarketplace());
+  }
+}
+
+/* Re-render the marketplace when the browser regains/loses
+   connectivity. The window listeners are idempotent — we only
+   bind them once per session. */
+if (typeof window !== "undefined" && !window.__marketOnlineWired){
+  window.__marketOnlineWired = true;
+  const reflow = () => {
+    if (document.getElementById("shop-pane-market")) renderMarketplace();
+  };
+  window.addEventListener("online",  reflow);
+  window.addEventListener("offline", reflow);
 }
 
 /* ---------- Listing modal ----------

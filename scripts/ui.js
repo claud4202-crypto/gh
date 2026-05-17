@@ -377,6 +377,10 @@ function enterApp() {
      last run never made it (e.g. the player closed the app while
      offline). Fire-and-forget. */
   if (typeof submitLeaderboardScore === "function") submitLeaderboardScore();
+  /* Same idea for tournaments — start polling once per session so
+     the cache reflects the latest admin-published events while the
+     player is on the menu, and stays warm if they open the screen. */
+  if (typeof startTournamentsPolling === "function") startTournamentsPolling();
   // Start at the menu screen by default.
   go("menu");
 }
@@ -450,6 +454,7 @@ function go(screen) {
   if (screen === "shop" && typeof renderShop === "function") renderShop();
   if (screen === "season" && typeof renderSeasonal === "function") renderSeasonal();
   if (screen === "admin" && typeof renderAdminScreen === "function") renderAdminScreen();
+  if (screen === "tournaments" && typeof renderTournaments === "function") renderTournaments();
   if (typeof renderWallet === "function") renderWallet();
   if (screen === "game") updateHUD();
 }
@@ -484,6 +489,98 @@ function renderMenu() {
   const seasonNameEl = document.getElementById("menu-season-name");
   if (seasonNameEl && typeof seasonName === "function"){
     seasonNameEl.textContent = seasonName();
+  }
+  /* Update notice + global rank below the user pill. */
+  renderMenuBanner();
+  renderMenuRank();
+}
+
+/* Render the admin-published "what's new" banner above the Play
+   card. Empty banners stay hidden. Dismissed banners are remembered
+   in localStorage so they don't keep popping up after the user
+   closed them. */
+function renderMenuBanner(){
+  const root = document.getElementById("menu-update-banner");
+  const txt  = document.getElementById("menu-update-text");
+  if (!root || !txt) return;
+  const b = (state.meta && state.meta.banner) || { text:"", ts:0 };
+  const dismissedKey = "hexon.banner.dismissed";
+  const dismissedTs  = Number(localStorage.getItem(dismissedKey) || 0);
+  const visible = !!(b.text && b.text.trim()) && (b.ts | 0) > dismissedTs;
+  root.classList.toggle("hidden", !visible);
+  if (!visible) return;
+  txt.textContent = b.text;
+  /* Bind once; the close button writes the timestamp so the same
+     banner doesn't reappear until the admin updates the copy. */
+  const close = document.getElementById("menu-update-close");
+  if (close && !close.dataset.bound){
+    close.dataset.bound = "1";
+    close.addEventListener("click", () => {
+      try { localStorage.setItem(dismissedKey, String(b.ts || Date.now())); } catch {}
+      root.classList.add("hidden");
+    });
+  }
+}
+
+/* Show the player's current global rank as a chip next to their
+   menu best-score line, so they always know "where they stand" on
+   the menu without opening the leaderboard screen. */
+/* ---------- Boost / feature tooltips ----------
+   Lightweight one-shot tooltip system for guiding the player to new
+   features (daily, combo, market, tournaments). The first time we
+   call showBoostHint("id", "...") it injects a floating bubble next
+   to the host node. Dismissing it sets state.boostHints.seen[id]
+   so the same hint doesn't pop again.
+
+   Pass `force=true` to bypass the dismissal check (e.g. for an
+   in-app "Show tips" debug toggle). */
+function showBoostHint(id, host, opts){
+  if (!host) return;
+  if (!state.boostHints) state.boostHints = { seen:{} };
+  if (!state.boostHints.seen) state.boostHints.seen = {};
+  const force = !!(opts && opts.force);
+  if (state.boostHints.seen[id] && !force) return;
+  /* Don't double-bind if a previous render already attached one. */
+  if (host.querySelector(":scope > .boost-hint")) return;
+  const text = t("boost.hint." + id) || (opts && opts.text) || "";
+  if (!text) return;
+  const tip = document.createElement("div");
+  tip.className = "boost-hint glass";
+  tip.innerHTML =
+    '<div class="boost-hint-body">' + text + '</div>' +
+    '<button class="boost-hint-close" type="button" aria-label="dismiss">' +
+    '  <svg class="ic-svg"><use href="#i-x"/></svg>' +
+    '</button>';
+  /* Ensure the host establishes a positioning context. */
+  const cs = (host.style && host.style.position) || getComputedStyle(host).position;
+  if (cs === "static" || !cs) host.style.position = "relative";
+  host.appendChild(tip);
+  tip.querySelector(".boost-hint-close").addEventListener("click", () => {
+    state.boostHints.seen[id] = Date.now();
+    saveState();
+    tip.classList.add("fade-out");
+    setTimeout(() => tip.remove(), 180);
+  });
+}
+
+function renderMenuRank(){
+  const host = document.getElementById("menu-player-id");
+  if (!host) return;
+  const rank = (typeof myGlobalRank === "function") ? myGlobalRank() : 0;
+  /* Strip the previous rank pill so we don't accumulate. */
+  let rankEl = document.getElementById("menu-player-rank");
+  if (!rankEl){
+    rankEl = document.createElement("span");
+    rankEl.id = "menu-player-rank";
+    rankEl.className = "menu-rank-pill mono";
+    host.appendChild(document.createTextNode(" "));
+    host.appendChild(rankEl);
+  }
+  if (rank > 0){
+    rankEl.textContent = "#" + rank;
+    rankEl.classList.remove("hidden");
+  } else {
+    rankEl.classList.add("hidden");
   }
 }
 
@@ -543,6 +640,34 @@ function renderAdminScreen(){
         '<button class="btn btn-primary" id="admin-unlock-all" data-i18n="admin.act.unlock">Unlock all skins</button>'+
         '<button class="btn btn-ghost"   id="admin-copy-id"   data-i18n="admin.act.copy">Copy ID</button>'+
         '<button class="btn btn-ghost admin-reset" id="admin-reset-counters" data-i18n="admin.act.reset">Reset counters</button>'+
+        '<button class="btn btn-ghost"   id="admin-go-tournaments" data-i18n="admin.act.tournaments">Tournaments</button>'+
+      '</div>'+
+      /* Promote yourself in the global rating (level + best score
+         overrides). Pushed to the JSONBlob via submitLeaderboardScore. */
+      '<div class="admin-gen">'+
+        '<div class="admin-gen-head"><b data-i18n="admin.grant.title">Grant rating boost</b></div>'+
+        '<div class="admin-gen-field">'+
+          '<label data-i18n="admin.grant.level">Level override</label>'+
+          '<div class="admin-gen-row">'+
+            '<input type="number" id="admin-grant-level" min="0" max="999" value="' + ((state.adminGrants && state.adminGrants.levelOverride) || 0) + '">'+
+            '<input type="number" id="admin-grant-best"  min="0" placeholder="Best score" value="' + ((state.adminGrants && state.adminGrants.bestOverride) || 0) + '">'+
+            '<button class="btn btn-primary" id="admin-grant-push" data-i18n="admin.grant.push">Publish</button>'+
+          '</div>'+
+        '</div>'+
+      '</div>'+
+      /* Update banner editor — text shown above every player\'s Play
+         card. Empty text clears the banner globally. */
+      '<div class="admin-gen">'+
+        '<div class="admin-gen-head"><b data-i18n="admin.banner.title">Update banner</b></div>'+
+        '<div class="admin-gen-field">'+
+          '<textarea id="admin-banner-text" rows="2" maxlength="280" placeholder="Що нового у грі — коротко">' +
+            (((state.meta && state.meta.banner && state.meta.banner.text) || "").replace(/</g,"&lt;")) +
+          '</textarea>'+
+          '<div class="admin-gen-row">'+
+            '<button class="btn btn-primary" id="admin-banner-publish" data-i18n="admin.banner.publish">Publish</button>'+
+            '<button class="btn btn-ghost"   id="admin-banner-clear"   data-i18n="admin.banner.clear">Clear</button>'+
+          '</div>'+
+        '</div>'+
       '</div>'+
       '<div class="admin-gen">'+
         '<div class="admin-gen-head"><b data-i18n="admin.gen.title">Activation code generator</b></div>'+
@@ -751,6 +876,75 @@ function renderAdminScreen(){
     saveState();
     renderAdminHistory();
   });
+
+  /* Quick navigation into the tournaments screen so the admin can
+     add / edit events without leaving the admin context first. */
+  const goTrnBtn = document.getElementById("admin-go-tournaments");
+  if (goTrnBtn){
+    goTrnBtn.addEventListener("click", () => {
+      go("tournaments");
+      /* Open the create modal directly to save one tap. */
+      if (typeof openTournamentModal === "function") openTournamentModal();
+    });
+  }
+
+  /* Admin "grant boost" — overrides the level / best displayed in
+     the global rating. Persisted in state.adminGrants and pushed to
+     the JSONBlob so other players see the change on next poll. */
+  const grantPush = document.getElementById("admin-grant-push");
+  if (grantPush){
+    grantPush.addEventListener("click", async () => {
+      const lvl  = Math.max(0, Math.min(999, parseInt(document.getElementById("admin-grant-level").value, 10) || 0));
+      const best = Math.max(0,                   parseInt(document.getElementById("admin-grant-best").value,  10) || 0);
+      if (!state.adminGrants) state.adminGrants = { levelOverride:0, bestOverride:0, history:[] };
+      state.adminGrants.levelOverride = lvl;
+      state.adminGrants.bestOverride  = best;
+      state.adminGrants.history.unshift({ kind:"grant", at: Date.now(), level: lvl, best });
+      if (state.adminGrants.history.length > 20) state.adminGrants.history.length = 20;
+      saveState();
+      grantPush.disabled = true;
+      try {
+        if (typeof submitLeaderboardScore === "function") await submitLeaderboardScore(true);
+        toast(t("admin.grant.ok") || "Rating boost published", "success");
+        if (typeof renderMenu === "function") renderMenu();
+      } catch {
+        toast(t("admin.grant.fail") || "Could not push rating boost", "error");
+      } finally {
+        grantPush.disabled = false;
+      }
+    });
+  }
+
+  /* Update-banner editor. Publishing pushes the text to the shared
+     bin so every other client sees it via fetchLeaderboard(). */
+  const bannerPub = document.getElementById("admin-banner-publish");
+  const bannerClr = document.getElementById("admin-banner-clear");
+  if (bannerPub){
+    bannerPub.addEventListener("click", async () => {
+      const text = (document.getElementById("admin-banner-text").value || "").trim();
+      bannerPub.disabled = true;
+      try {
+        const ok = (typeof adminPublishBanner === "function") && await adminPublishBanner(text, state.settings && state.settings.lang);
+        toast(ok ? (t("admin.banner.ok") || "Banner published") : (t("admin.banner.fail") || "Banner saved locally; sync later"), ok ? "success" : "warn");
+        if (typeof renderMenu === "function") renderMenu();
+      } finally {
+        bannerPub.disabled = false;
+      }
+    });
+  }
+  if (bannerClr){
+    bannerClr.addEventListener("click", async () => {
+      document.getElementById("admin-banner-text").value = "";
+      bannerClr.disabled = true;
+      try {
+        if (typeof adminPublishBanner === "function") await adminPublishBanner("", state.settings && state.settings.lang);
+        toast(t("admin.banner.cleared") || "Banner cleared", "success");
+        if (typeof renderMenu === "function") renderMenu();
+      } finally {
+        bannerClr.disabled = false;
+      }
+    });
+  }
 }
 
 /* Paint the "Recent codes" list under the generator. Each row shows the

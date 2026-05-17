@@ -40,10 +40,10 @@ async function _lbFetchJSON(url, init){
   }
 }
 
-/* Parse the bin and normalise into [{name,id,score,at}]. We accept
-   both the v1 schema (object with .entries) and a bare-array
-   schema (older bins) so the code keeps working if the bin is
-   manually edited. */
+/* Parse the bin and normalise into
+   [{name,id,score,at,level,xp,admin}]. We accept both the v1
+   schema (object with .entries) and a bare-array schema (older
+   bins) so the code keeps working if the bin is manually edited. */
 function _lbParseRemote(data){
   let entries;
   if (data && Array.isArray(data.entries))      entries = data.entries;
@@ -56,8 +56,38 @@ function _lbParseRemote(data){
       id:    String(e.id   || ""),
       score: Math.max(0, Math.floor(Number(e.score) || 0)),
       at:    Number(e.at)  || 0,
+      level: Math.max(1, Math.floor(Number(e.level) || 1)),
+      xp:    Math.max(0, Math.floor(Number(e.xp) || 0)),
+      admin: !!e.admin,
     }))
     .filter(e => e.id && e.score > 0);
+}
+
+/* Extract the public-banner copy + the player's friends-only ranks
+   from a leaderboard payload. Returns null if the bin doesn't have
+   the new shape so older code paths keep working. */
+function _lbExtractMeta(data){
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const meta = data.meta && typeof data.meta === "object" ? data.meta : null;
+  if (!meta) return null;
+  return {
+    banner: meta.banner && typeof meta.banner === "object"
+      ? { text: String(meta.banner.text || "").slice(0, 280), ts: Number(meta.banner.ts) || 0, lang: String(meta.banner.lang || "").slice(0, 4) }
+      : null,
+  };
+}
+
+/* Compute the score / level / xp values we want to publish for
+   the local player. Honours the admin grant overrides (set from
+   the admin panel) so an admin can "promote" themselves into the
+   global rating without playing. */
+function _myPublishedStats(){
+  const grants = (state && state.adminGrants) || { levelOverride:0, bestOverride:0 };
+  const natural = state.stats || { best:0, xp:0 };
+  const li = (typeof levelInfo === "function") ? levelInfo(natural.xp || 0) : { level: 1 };
+  const score = Math.max(natural.best || 0, grants.bestOverride  || 0);
+  const level = Math.max(li.level || 1,     grants.levelOverride || 0);
+  return { score, level, xp: natural.xp || 0 };
 }
 
 /* Merge the remote list with the local "me" record so the
@@ -67,24 +97,42 @@ function _lbParseRemote(data){
 function _lbMergeMe(remote){
   const out = (remote || []).map(e => Object.assign({}, e, { me: e.id === state.profile.id }));
   const myId    = state.profile.id;
-  const myScore = state.stats.best || 0;
   const myName  = state.profile.nickname || "";
-  if (myId && myScore > 0){
+  const me      = _myPublishedStats();
+  const amAdmin = (typeof isAdminUser === "function") && isAdminUser();
+  if (myId && me.score > 0){
     const idx = out.findIndex(e => e.id === myId);
     if (idx < 0){
-      out.push({ name: myName || "—", id: myId, score: myScore, at: Date.now(), me: true });
-    } else if (out[idx].score < myScore){
-      out[idx] = { name: myName || out[idx].name, id: myId, score: myScore, at: Date.now(), me: true };
+      out.push({ name: myName || "—", id: myId, score: me.score, at: Date.now(), level: me.level, xp: me.xp, admin: amAdmin, me: true });
+    } else if (out[idx].score < me.score){
+      out[idx] = { name: myName || out[idx].name, id: myId, score: me.score, at: Date.now(), level: me.level, xp: me.xp, admin: amAdmin, me: true };
+    } else {
+      /* score didn't change — still refresh level/xp so the
+         right-hand badges update when the admin promotes us. */
+      out[idx].level = Math.max(out[idx].level || 1, me.level);
+      out[idx].xp    = Math.max(out[idx].xp || 0,    me.xp);
+      out[idx].admin = amAdmin || !!out[idx].admin;
     }
   }
   out.sort((a, b) => (b.score | 0) - (a.score | 0));
   return out;
 }
 
+/* Find the local player's rank (1-based). Returns 0 if they're
+   not on the board yet. Used by the menu pill and profile screen. */
+function myGlobalRank(){
+  const list = state.leaderboards || [];
+  const id   = state.profile && state.profile.id;
+  if (!id) return 0;
+  const idx = list.findIndex(e => e.id === id);
+  return idx < 0 ? 0 : (idx + 1);
+}
+
 /* GET — refresh the cache from the server. Called by the polling
    timer and by renderLeaderboards() on first paint. */
 async function fetchLeaderboard(){
   lbCache.lastFetchAt = Date.now();
+  let meta = null;
   try {
     const data = await _lbFetchJSON(LB_BLOB_URL, { method: "GET", headers: { "Accept": "application/json" } });
     const parsed = _lbParseRemote(data);
@@ -93,6 +141,7 @@ async function fetchLeaderboard(){
     lbCache.updatedAt = data && data.updatedAt ? Number(data.updatedAt) : Date.now();
     lbCache.online   = true;
     lbCache.error    = null;
+    meta = _lbExtractMeta(data);
   } catch (e) {
     lbCache.online = false;
     lbCache.error  = String((e && e.message) || e);
@@ -100,30 +149,67 @@ async function fetchLeaderboard(){
   /* Keep state.leaderboards in sync so other modules (e.g. the
      menu badge) read the latest list. */
   state.leaderboards = _lbMergeMe(lbCache.entries);
+
+  /* Mirror the shared "update banner" the admin published. Only
+     replace the cached copy if the remote stamp is newer than
+     what we already have to avoid flicker on slow re-paints. */
+  if (meta && meta.banner){
+    if (!state.meta) state.meta = { banner:{ text:"", ts:0, lang:"" }, rating:{ entries:[], updatedAt:0 }, friends:[] };
+    if ((meta.banner.ts | 0) >= (state.meta.banner.ts | 0)){
+      state.meta.banner = meta.banner;
+    }
+  }
+  if (!state.meta) state.meta = { banner:{ text:"", ts:0, lang:"" }, rating:{ entries:[], updatedAt:0 }, friends:[] };
+  state.meta.rating.entries   = (state.leaderboards || []).slice(0, 30);
+  state.meta.rating.updatedAt = lbCache.updatedAt;
+  saveState();
+
   if (typeof currentScreen !== "undefined" && currentScreen === "leaderboards"){
     _lbPaint(); // repaint live without scrolling
   }
+  if (typeof renderMenuBanner === "function") renderMenuBanner();
+  if (typeof renderMenuRank   === "function") renderMenuRank();
 }
 
 /* PUT — push the player's best score into the shared bin. We
    read-modify-write because the bin has no server-side merge.
    This is racy across players but for a casual game leaderboard
    that's acceptable. */
-async function submitLeaderboardScore(){
+async function submitLeaderboardScore(force){
   const myId   = state.profile && state.profile.id;
   const myName = state.profile && state.profile.nickname;
-  const myBest = (state.stats && state.stats.best) || 0;
-  if (!myId || !myName || myBest <= 0) return;
+  const meStat = _myPublishedStats();
+  if (!myId || !myName || meStat.score <= 0) return;
+  const amAdmin = (typeof isAdminUser === "function") && isAdminUser();
   try {
     const data    = await _lbFetchJSON(LB_BLOB_URL, { method: "GET" });
     const entries = _lbParseRemote(data);
+    const oldMeta = _lbExtractMeta(data) || {};
     const idx     = entries.findIndex(e => e.id === myId);
-    const mine    = { name: myName.slice(0, 24), id: myId, score: myBest, at: Date.now() };
-    if (idx < 0)                            entries.push(mine);
-    else if (entries[idx].score < myBest)    entries[idx] = mine;
-    else                                    return; // nothing new to write
+    const mine    = {
+      name:  myName.slice(0, 24),
+      id:    myId,
+      score: meStat.score,
+      at:    Date.now(),
+      level: meStat.level,
+      xp:    meStat.xp,
+      admin: amAdmin,
+    };
+    if (idx < 0)                                  entries.push(mine);
+    else if (entries[idx].score < mine.score)     entries[idx] = mine;
+    else if (force || entries[idx].level !== mine.level || entries[idx].xp !== mine.xp || entries[idx].admin !== mine.admin){
+      /* score didn't change but level/xp/admin did — patch in
+         place so other clients see the promotion. */
+      entries[idx] = Object.assign({}, entries[idx], mine);
+    }
+    else                                          return; // nothing new to write
     entries.sort((a, b) => (b.score | 0) - (a.score | 0));
-    const body = { version: 1, updatedAt: Date.now(), entries: entries.slice(0, LB_MAX_ENTRIES) };
+    const body = {
+      version:   1,
+      updatedAt: Date.now(),
+      entries:   entries.slice(0, LB_MAX_ENTRIES),
+      meta:      { banner: (oldMeta.banner || (state.meta && state.meta.banner) || { text:"", ts:0, lang:"" }) },
+    };
     await _lbFetchJSON(LB_BLOB_URL, {
       method:  "PUT",
       headers: { "Content-Type": "application/json" },
@@ -135,6 +221,43 @@ async function submitLeaderboardScore(){
     state.leaderboards = _lbMergeMe(lbCache.entries);
   } catch {
     /* silent — we'll retry on the next 60s tick or game-over */
+  }
+}
+
+/* Admin-only: publish the "update banner" text to the shared bin so
+   every player sees it on their next poll. Body is also kept in
+   state.meta.banner for instant local feedback. */
+async function adminPublishBanner(text, lang){
+  if (!(typeof isAdminUser === "function") || !isAdminUser()) return false;
+  const banner = {
+    text: String(text || "").slice(0, 280),
+    ts:   Date.now(),
+    lang: String(lang || (state.settings && state.settings.lang) || "uk").slice(0, 4),
+  };
+  if (!state.meta) state.meta = { banner:{ text:"", ts:0, lang:"" }, rating:{ entries:[], updatedAt:0 }, friends:[] };
+  state.meta.banner = banner;
+  if (!state.adminGrants) state.adminGrants = { levelOverride:0, bestOverride:0, history:[] };
+  state.adminGrants.history.unshift({ kind:"banner", at: banner.ts, text: banner.text });
+  if (state.adminGrants.history.length > 20) state.adminGrants.history.length = 20;
+  saveState();
+  if (typeof renderMenuBanner === "function") renderMenuBanner();
+  try {
+    const data    = await _lbFetchJSON(LB_BLOB_URL, { method: "GET" });
+    const entries = _lbParseRemote(data);
+    const body = {
+      version:   1,
+      updatedAt: Date.now(),
+      entries:   entries.slice(0, LB_MAX_ENTRIES),
+      meta:      { banner },
+    };
+    await _lbFetchJSON(LB_BLOB_URL, {
+      method:  "PUT",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify(body),
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 

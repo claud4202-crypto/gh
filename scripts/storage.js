@@ -31,6 +31,11 @@ function buildStateSnapshot(){
     mastery:    state.mastery    || {},
     customSkins:state.customSkins|| { owned:[], equipped:"", lastListedAt:0 },
     marketplace:state.marketplace|| { listings:[], purchased:[] },
+    /* Tournaments / global meta banner / admin grants / boost hints */
+    tournaments: state.tournaments || { list:[], joined:[], syncedAt:0 },
+    meta:        state.meta        || { banner:{ text:"", ts:0, lang:"" }, rating:{ entries:[], updatedAt:0 }, friends:[] },
+    adminGrants: state.adminGrants || { levelOverride:0, bestOverride:0, history:[] },
+    boostHints:  state.boostHints  || { seen:{} },
     run: null, // not persisted across reloads (live game state)
   };
 }

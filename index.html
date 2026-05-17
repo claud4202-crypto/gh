@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="styles/shop.css">
 <link rel="stylesheet" href="styles/features.css">
 <link rel="stylesheet" href="styles/effects.css">
+<link rel="stylesheet" href="styles/tournaments.css">
 
 <!-- Boot splash — inlined so it paints on the very first frame
      (before any external stylesheet has finished downloading).
@@ -234,6 +235,10 @@
     <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M7 6a8 8 0 1 0 10 0"/></symbol>
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6z"/><path d="M19 3v3M21 4.5h-3M5 17v3M6.5 18.5h-3"/></symbol>
     <symbol id="i-confetti" viewBox="0 0 24 24"><path d="M4 20l5-14"/><path d="M4 20l14-5"/><path d="M11 6l3 3"/><path d="M9 12l3 3"/><path d="M7 17l3-1"/><path d="M14 6l2 2"/><path d="M18 10l2 0"/><path d="M20 14l2 2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h3l2-2h4l2 2h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/></symbol>
+    <symbol id="i-trophy-cup" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 0 12 0V3H6z"/><path d="M4 5h2v3a2 2 0 0 1-2 2v-5z"/><path d="M20 5h-2v3a2 2 0 0 0 2 2v-5z"/><path d="M12 15v4"/><path d="M8 21h8"/></symbol>
+    <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M2 2l20 20"/><path d="M9 17a3 3 0 0 1 6 0"/><path d="M5 13a8 8 0 0 1 11-1.5"/><path d="M1 9a14 14 0 0 1 4-2.5"/><path d="M23 9a14 14 0 0 0-9-3"/></symbol>
     <!-- Shop & wallet icons (hand-drawn). -->
     <symbol id="i-shop" viewBox="0 0 24 24"><path d="M3 9l2-5h14l2 5"/><path d="M3 9v10a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V9"/><path d="M9 14h6"/><path d="M3 9h18"/></symbol>
     <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 0 1 6 0c0 1.5-2 1.8-3 3v1"/><circle cx="12" cy="16.5" r="0.9" fill="currentColor"/></symbol>
@@ -445,6 +450,19 @@
       </header>
 
       <div class="menu-body">
+        <!-- Admin-published update banner. Rendered above the Play card so
+             every player sees announcements / new features. Hidden when
+             empty. Renders from state.meta.banner via renderMenuBanner(). -->
+        <div class="update-banner glass hidden" id="menu-update-banner" role="status" aria-live="polite">
+          <div class="update-banner-icon"><svg class="ic-svg lg"><use href="#i-sparkle"/></svg></div>
+          <div class="update-banner-body">
+            <div class="ub-title" data-i18n="meta.banner.title">What's new</div>
+            <div class="ub-text" id="menu-update-text">—</div>
+          </div>
+          <button class="update-banner-close" id="menu-update-close" aria-label="dismiss">
+            <svg class="ic-svg"><use href="#i-x"/></svg>
+          </button>
+        </div>
         <button class="play-card" data-go="game">
           <div class="play-card-icon">
             <svg class="ic-svg xl"><use href="#i-play"/></svg>
@@ -487,6 +505,10 @@
           <button class="menu-tile glass" data-go="leaderboards">
             <svg class="ic-svg lg"><use href="#i-trophy"/></svg>
             <span data-i18n="tab.leaderboards">Leaderboards</span>
+          </button>
+          <button class="menu-tile glass" data-go="tournaments">
+            <svg class="ic-svg lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 0 12 0V3H6z"/><path d="M4 5h2v3a2 2 0 0 1-2 2v-5z"/><path d="M20 5h-2v3a2 2 0 0 0 2 2v-5z"/><path d="M12 15v4"/><path d="M8 21h8"/></svg>
+            <span data-i18n="tab.tournaments">Tournaments</span>
           </button>
           <button class="menu-tile glass" data-go="achievements">
             <svg class="ic-svg lg"><use href="#i-medal"/></svg>
@@ -866,6 +888,31 @@
       <div class="scroll-body" id="season-panel"></div>
     </section>
 
+    <!-- ============ TOURNAMENTS SCREEN ============ -->
+    <section class="screen tourney-screen" data-screen="tournaments">
+      <header class="screen-head">
+        <button class="btn-back" data-go="menu">
+          <svg class="ic-svg lg"><use href="#i-arrow-left"/></svg>
+          <span data-i18n="nav.menu">Menu</span>
+        </button>
+        <h2 class="screen-title">
+          <svg class="ic-svg lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 0 12 0V3H6z"/><path d="M4 5h2v3a2 2 0 0 1-2 2v-5z"/><path d="M20 5h-2v3a2 2 0 0 0 2 2v-5z"/><path d="M12 15v4"/><path d="M8 21h8"/></svg>
+          <span data-i18n="tab.tournaments">Tournaments</span>
+        </h2>
+        <div class="head-spacer">
+          <!-- Admin-only "new tournament" button. Toggled by renderTournaments(). -->
+          <button class="btn btn-primary tourney-add-btn hidden" id="tourney-add">
+            <svg class="ic-svg"><use href="#i-plus"/></svg>
+            <span data-i18n="trn.add">New</span>
+          </button>
+        </div>
+      </header>
+      <div class="scroll-body tourney-body">
+        <div class="tourney-hint" id="tourney-hint" data-i18n="trn.hint">Take part in tournaments and win HEX.</div>
+        <div class="tourney-list" id="tourney-list"></div>
+      </div>
+    </section>
+
     <!-- ============ ADMIN SCREEN ============ -->
     <section class="screen admin-screen" data-screen="admin">
       <header class="screen-head">
@@ -1025,6 +1072,7 @@
 <script src="scripts/tasks.js"></script>
 <script src="scripts/achievements.js"></script>
 <script src="scripts/leaderboard.js"></script>
+<script src="scripts/tournaments.js"></script>
 <script src="scripts/dropdown.js"></script>
 <script src="scripts/ui.js"></script>
 <script src="scripts/main.js"></script>

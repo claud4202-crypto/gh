@@ -91,6 +91,56 @@ const state = {
     listings: [],
     purchased: [],
   },
+  /* ----- Tournaments -----
+     Admin-defined competitive events with a price pool, deadline,
+     prize, banner copy and custom rules. Regular players can browse
+     and join active tournaments; only the admin can create / edit
+     / delete entries. Mirrored to the shared JSONBlob so every
+     player sees the same events. */
+  tournaments: {
+    /* Each: { id, title, desc, prize, fee, startsAt, endsAt,
+       minScore, maxPlayers, banner, createdBy, createdAt,
+       participants: [{ id, name, score, at }], status }. */
+    list: [],
+    /* Tournament IDs the local player has joined this session. */
+    joined: [],
+    /* Last successful realtime sync (epoch ms). */
+    syncedAt: 0,
+  },
+  /* ----- Global rating / meta announcement -----
+     The "update banner" shown above the Play tile and the cached
+     friends list / global rank are kept here. Admins edit `banner`
+     from the admin panel; players read it from the menu. */
+  meta: {
+    /* Top-of-menu banner: { text, ts } where ts is the epoch ms the
+       admin published it so we can show a "new" pulse on first view. */
+    banner: { text: "", ts: 0, lang: "" },
+    /* Cached global rating slice for fast paint on cold start; the
+       full pull from JSONBlob refreshes it every 60 s. */
+    rating: { entries: [], updatedAt: 0 },
+    /* Player IDs the user is following — they get pinned to the top
+       of the global rating screen so it's easy to compare scores. */
+    friends: [],
+  },
+  /* ----- Admin grants -----
+     The admin panel can override a player's level / record for the
+     global rating screen. When set, these values are shown alongside
+     the natural stats and pushed to the JSONBlob so other players
+     see them. */
+  adminGrants: {
+    levelOverride: 0,
+    bestOverride: 0,
+    /* Mirror of activations.generated / banner edits etc — kept here
+       for audit only; the actual counters live in state.activations. */
+    history: [],
+  },
+  /* ----- Boost hints -----
+     Tracks which one-time tooltips ("hint bubbles") the player has
+     dismissed so we don't pester them on every screen open. Keys are
+     hint IDs ("boost.daily", "boost.energy", …). */
+  boostHints: {
+    seen: {},
+  },
   // live, not persisted
   run: null,
 };
